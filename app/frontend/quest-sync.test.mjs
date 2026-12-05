@@ -47,7 +47,7 @@ for (const language of ['en', 'ru']) {
     vm.runInContext(`lang = '${language}'; questSyncState = fixture; renderQuestProfiles(); setQuestBusy(true); setQuestBusy(false);`, context);
     const cards = getElement('quest-sync-results').children;
     assert.equal(cards.length, 2);
-    assert.match(flatten(cards[1]).map(el => el.textContent).join(' '), language === 'en' ? /0 completed.*1 taken/ : /Завершено: 0.*Взято: 1/);
+    assert.match(flatten(cards[1]).map(el => el.textContent).join(' '), language === 'en' ? /0 completed.*1 accepted/ : /Завершено: 0.*Принято: 1/);
     for (const [index, card] of cards.entries()) {
         const buttons = flatten(card).filter(el => el.className === 'quest-action');
         assert.equal(buttons.length, 2);

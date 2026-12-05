@@ -554,7 +554,7 @@ func (a *App) ClearScreenshotsFolder() State {
 }
 
 // ScanQuestHistory scans local EFT logs from 2026 onward and sends only hashed
-// profile keys and completed/taken quest ids to the website.
+// profile keys and completed/accepted quest ids to the website.
 func (a *App) ScanQuestHistory() api.QuestSyncResponse {
 	a.questSyncMu.Lock()
 	defer a.questSyncMu.Unlock()
@@ -591,7 +591,7 @@ func (a *App) ScanQuestHistory() api.QuestSyncResponse {
 		quests += len(profile.QuestIds)
 		taken += len(profile.TakenQuestIds)
 	}
-	a.logEvent(fmt.Sprintf("Quest history scan: %d profiles, %d completed, %d taken quests", len(scan.Profiles), quests, taken))
+	a.logEvent(fmt.Sprintf("Quest history scan: %d profiles, %d completed, %d accepted quests", len(scan.Profiles), quests, taken))
 	a.questScanState = mergeQuestSyncScan(scan, resp)
 	return a.questScanState
 }
@@ -611,7 +611,7 @@ func (a *App) ImportQuestProfile(profileKey, charUID string) api.QuestSyncRespon
 		return questSyncFailure("network_error")
 	}
 	if resp.Ok && resp.ImportResult != nil {
-		a.logEvent(fmt.Sprintf("Quest history imported: %d completed, %d taken quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
+		a.logEvent(fmt.Sprintf("Quest history imported: %d completed, %d accepted quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
 	}
 	a.emitState()
 	if resp.Ok {
@@ -636,7 +636,7 @@ func (a *App) CreateQuestCharacterAndImport(profileKey, fraction string) api.Que
 		return questSyncFailure("network_error")
 	}
 	if resp.Ok && resp.ImportResult != nil {
-		a.logEvent(fmt.Sprintf("Quest character created and imported: %d completed, %d taken quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
+		a.logEvent(fmt.Sprintf("Quest character created and imported: %d completed, %d accepted quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
 	}
 	a.emitState()
 	if resp.Ok {
