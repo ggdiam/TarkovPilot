@@ -6,11 +6,12 @@ package main
 import (
 	"os"
 
+	"github.com/ggdiam/TarkovPilot/app/internal/config"
+
 	"golang.org/x/sys/windows/registry"
 )
 
 const runKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
-const runValueName = "TarkovPilot"
 const autoStartArg = "--hidden"
 
 func autoStartCommand(exe string) string {
@@ -29,7 +30,7 @@ func isAutoStartEnabled() bool {
 	}
 	defer k.Close()
 
-	v, _, err := k.GetStringValue(runValueName)
+	v, _, err := k.GetStringValue(config.AppName())
 	if err != nil {
 		return false
 	}
@@ -49,7 +50,7 @@ func setAutoStart(enabled bool) error {
 	defer k.Close()
 
 	if !enabled {
-		err := k.DeleteValue(runValueName)
+		err := k.DeleteValue(config.AppName())
 		if err == registry.ErrNotExist {
 			return nil
 		}
@@ -60,5 +61,5 @@ func setAutoStart(enabled bool) error {
 	if err != nil {
 		return err
 	}
-	return k.SetStringValue(runValueName, autoStartCommand(exe))
+	return k.SetStringValue(config.AppName(), autoStartCommand(exe))
 }

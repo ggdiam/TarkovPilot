@@ -48,7 +48,7 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:  "TarkovPilot",
+		Title:  config.AppName(),
 		Width:  760,
 		Height: 640,
 		// no native Windows frame: the frontend draws its own title bar
@@ -98,7 +98,7 @@ func hasLaunchArg(args []string, target string) bool {
 // closed: the mutex object lives while at least one handle is open — by
 // holding it we would prevent the mutex from dying with the old process
 func acquireSingleInstance(wait bool) bool {
-	name := sysWindows.StringToUTF16Ptr("TarkovPilotMutex")
+	name := sysWindows.StringToUTF16Ptr(config.AppName() + "Mutex")
 	attempts := 1
 	if wait {
 		attempts = 100
@@ -127,8 +127,8 @@ var trayLabels = map[string][2]string{
 func onTrayReady(app *App) func() {
 	return func() {
 		systray.SetIcon(trayIcon)
-		systray.SetTitle("TarkovPilot")
-		systray.SetTooltip("TarkovPilot")
+		systray.SetTitle(config.AppName())
+		systray.SetTooltip(config.AppName())
 
 		labels := trayLabels[config.Get().Lang]
 		if labels[0] == "" {

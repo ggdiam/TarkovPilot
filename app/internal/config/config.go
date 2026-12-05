@@ -39,7 +39,7 @@ func dir() string {
 	if err != nil {
 		base = "."
 	}
-	return filepath.Join(base, "TarkovPilot")
+	return filepath.Join(base, AppName())
 }
 
 func path() string { return filepath.Join(dir(), "settings.json") }
@@ -61,6 +61,9 @@ func Load() Settings {
 	if settings.Lang == "" {
 		settings.Lang = "en"
 	}
+	if IsDev() {
+		settings.Host = DevHost
+	}
 	return settings
 }
 
@@ -76,6 +79,9 @@ func Update(fn func(*Settings)) Settings {
 	defer mu.Unlock()
 
 	fn(&settings)
+	if IsDev() {
+		settings.Host = DevHost
+	}
 
 	_ = os.MkdirAll(dir(), 0o755)
 	b, err := json.MarshalIndent(settings, "", "    ")

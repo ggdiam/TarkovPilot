@@ -15,6 +15,18 @@ wails build        # → build/bin/TarkovPilot.exe
 
 The frontend is static files in `frontend/dist` (vanilla HTML/CSS/JS), no node/npm needed.
 
+### Local website build
+
+```powershell
+.\build.ps1 -Dev                        # build/bin/TarkovPilot-dev.exe → http://localhost:3000
+.\build.ps1 -Dev -DevHost localhost:3001 # alternate local port
+```
+
+The dev app uses separate settings in `%APPDATA%\TarkovPilot-dev`, a separate instance
+lock and autostart entry. It can run alongside the release app. Paste a connection key
+from the local website; EN/RU changes the language while keeping the local address.
+Self-update is disabled for dev builds. The local website must already be running.
+
 ## Release
 
 The app version is set in `version.go`. Building and rollout to the website servers

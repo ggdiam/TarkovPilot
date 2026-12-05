@@ -37,6 +37,7 @@ type State struct {
 	Version       string `json:"version"`
 	LatestVersion string `json:"latestVersion"`
 	UpdateReady   bool   `json:"updateReady"`
+	Development   bool   `json:"development"`
 
 	HookId string `json:"hookId"`
 	Host   string `json:"host"`
@@ -78,7 +79,11 @@ type App struct {
 
 	statusCh chan struct{}
 
-	questSyncMu sync.Mutex
+	questSyncMu    sync.Mutex
+	questHistory   watcher.QuestHistoryScan
+	questScanState api.QuestSyncResponse
+	questScanHost  string
+	questScanHook  string
 }
 
 func NewApp() *App {
@@ -282,6 +287,9 @@ func (a *App) sendStatus() {
 
 // checkLatestVersion — poll the website version (the keyless channel)
 func (a *App) checkLatestVersion() {
+	if config.IsDev() {
+		return
+	}
 	v, err := a.client.FetchLatestVersion()
 	if err != nil {
 		return
@@ -312,7 +320,7 @@ func versionNewer(a, b string) bool {
 // setLatestVersion remembers the latest version; a new version is notified
 // once (Windows notification), after that the Update banner in the window shows it
 func (a *App) setLatestVersion(v string) {
-	if v == "" {
+	if v == "" || config.IsDev() {
 		return
 	}
 	a.mu.Lock()
@@ -365,7 +373,7 @@ func eventsLogPath() string {
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, "TarkovPilot", "events.log")
+	return filepath.Join(dir, config.AppName(), "events.log")
 }
 
 func appendEventsFile(msg string) {
@@ -407,7 +415,8 @@ func (a *App) buildState() State {
 	return State{
 		Version:       Version,
 		LatestVersion: latest,
-		UpdateReady:   versionNewer(latest, Version),
+		UpdateReady:   !config.IsDev() && versionNewer(latest, Version),
+		Development:   config.IsDev(),
 
 		HookId: cfg.HookId,
 		Host:   cfg.Host,
@@ -545,19 +554,14 @@ func (a *App) ClearScreenshotsFolder() State {
 }
 
 // ScanQuestHistory scans local EFT logs from 2026 onward and sends only hashed
-// profile keys and completed quest ids to the website.
+// profile keys and completed/taken quest ids to the website.
 func (a *App) ScanQuestHistory() api.QuestSyncResponse {
 	a.questSyncMu.Lock()
 	defer a.questSyncMu.Unlock()
 
-	if config.Get().HookId == "" {
-		return questSyncFailure("connection_required")
-	}
-	if !a.client.Pro() {
-		return questSyncFailure("pro_required")
-	}
-
 	cfg := config.Get()
+	a.questScanState = api.QuestSyncResponse{}
+	a.questScanHost, a.questScanHook = cfg.Host, cfg.HookId
 	logsFolder := detect.LogsFolder(detect.GameFolder(cfg.GameFolder))
 	since := time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local)
 	scan, err := watcher.ScanQuestHistory(logsFolder, since)
@@ -566,29 +570,39 @@ func (a *App) ScanQuestHistory() api.QuestSyncResponse {
 		return questSyncFailure("logs_not_found")
 	}
 
-	resp, err := a.client.SendQuestScan(scan.Profiles, scan.SkippedEvents)
-	if err != nil {
-		a.logEvent("Quest history upload failed: " + err.Error())
-		a.emitState()
-		return questSyncFailure("network_error")
+	a.questHistory = scan
+	resp := questSyncFailure("connection_required")
+	if cfg.HookId != "" {
+		resp = questSyncFailure("pro_required")
+		if a.client.Pro() {
+			resp, err = a.client.SendQuestScan(scan.Profiles, scan.SkippedEvents)
+			if err != nil {
+				a.logEvent("Quest history upload failed: " + err.Error())
+				resp = questSyncFailure("network_error")
+			}
+		}
 	}
-	if !resp.Ok {
+	if !resp.Ok && cfg.HookId != "" {
 		a.emitState()
-		return resp
 	}
 
-	quests := 0
+	quests, taken := 0, 0
 	for _, profile := range scan.Profiles {
 		quests += len(profile.QuestIds)
+		taken += len(profile.TakenQuestIds)
 	}
-	a.logEvent(fmt.Sprintf("Quest history scan: %d profiles, %d completed quests", len(scan.Profiles), quests))
-	return resp
+	a.logEvent(fmt.Sprintf("Quest history scan: %d profiles, %d completed, %d taken quests", len(scan.Profiles), quests, taken))
+	a.questScanState = mergeQuestSyncScan(scan, resp)
+	return a.questScanState
 }
 
 // ImportQuestProfile imports one scanned local profile into a website character.
 func (a *App) ImportQuestProfile(profileKey, charUID string) api.QuestSyncResponse {
 	a.questSyncMu.Lock()
 	defer a.questSyncMu.Unlock()
+	if code := a.questImportError(profileKey); code != "" {
+		return questSyncFailure(code)
+	}
 
 	resp, err := a.client.ImportQuestProfile(profileKey, charUID)
 	if err != nil {
@@ -597,9 +611,13 @@ func (a *App) ImportQuestProfile(profileKey, charUID string) api.QuestSyncRespon
 		return questSyncFailure("network_error")
 	}
 	if resp.Ok && resp.ImportResult != nil {
-		a.logEvent(fmt.Sprintf("Quest history imported: %d new quests", resp.ImportResult.ImportedCount))
+		a.logEvent(fmt.Sprintf("Quest history imported: %d completed, %d taken quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
 	}
 	a.emitState()
+	if resp.Ok {
+		a.questScanState = mergeQuestSyncScan(a.questHistory, resp)
+		return a.questScanState
+	}
 	return resp
 }
 
@@ -607,6 +625,9 @@ func (a *App) ImportQuestProfile(profileKey, charUID string) api.QuestSyncRespon
 func (a *App) CreateQuestCharacterAndImport(profileKey, fraction string) api.QuestSyncResponse {
 	a.questSyncMu.Lock()
 	defer a.questSyncMu.Unlock()
+	if code := a.questImportError(profileKey); code != "" {
+		return questSyncFailure(code)
+	}
 
 	resp, err := a.client.CreateQuestCharacterAndImport(profileKey, fraction)
 	if err != nil {
@@ -615,9 +636,13 @@ func (a *App) CreateQuestCharacterAndImport(profileKey, fraction string) api.Que
 		return questSyncFailure("network_error")
 	}
 	if resp.Ok && resp.ImportResult != nil {
-		a.logEvent(fmt.Sprintf("Quest character created and imported: %d new quests", resp.ImportResult.ImportedCount))
+		a.logEvent(fmt.Sprintf("Quest character created and imported: %d completed, %d taken quests", resp.ImportResult.ImportedCount, resp.ImportResult.ImportedTakenCount))
 	}
 	a.emitState()
+	if resp.Ok {
+		a.questScanState = mergeQuestSyncScan(a.questHistory, resp)
+		return a.questScanState
+	}
 	return resp
 }
 
@@ -628,11 +653,14 @@ func questSyncFailure(code string) api.QuestSyncResponse {
 // OpenPilotPage opens the Pilot page on the website (where the connection key is).
 // ?way=app — the website opens the "App" tab right away, avoiding confusion with the script instructions
 func (a *App) OpenPilotPage() {
-	wailsRuntime.BrowserOpenURL(a.ctx, "https://"+config.Get().Host+"/pilot?way=app")
+	wailsRuntime.BrowserOpenURL(a.ctx, config.WebsiteURL(config.Get().Host)+"/pilot?way=app")
 }
 
 // DoUpdate starts self-update; on success the process will restart
 func (a *App) DoUpdate() State {
+	if config.IsDev() {
+		return a.buildState()
+	}
 	a.logEvent("Updating...")
 	if err := updater.Update(config.Get().Host); err != nil {
 		a.logEvent("Update failed: " + err.Error())

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/ggdiam/TarkovPilot/app/internal/config"
 )
 
 // ErrBadKey — the server replied that hookId was not found (connection key is invalid)
@@ -82,22 +84,29 @@ type QuestSyncCharacter struct {
 
 // QuestSyncProfile is an anonymized EFT profile found in local logs.
 type QuestSyncProfile struct {
-	ProfileKey    string `json:"profileKey"`
-	GameMode      string `json:"gameMode"`
-	FoundCount    int    `json:"foundCount"`
-	MatchedCount  int    `json:"matchedCount"`
-	IgnoredCount  int    `json:"ignoredCount"`
-	FirstEventAt  string `json:"firstEventAt"`
-	LastEventAt   string `json:"lastEventAt"`
-	LinkedCharUID string `json:"linkedCharUid"`
+	ProfileKey        string `json:"profileKey"`
+	GameMode          string `json:"gameMode"`
+	FoundCount        int    `json:"foundCount"`
+	MatchedCount      int    `json:"matchedCount"`
+	IgnoredCount      int    `json:"ignoredCount"`
+	TakenCount        int    `json:"takenCount"`
+	TakenMatchedCount int    `json:"takenMatchedCount"`
+	TakenIgnoredCount int    `json:"takenIgnoredCount"`
+	FirstEventAt      string `json:"firstEventAt"`
+	LastEventAt       string `json:"lastEventAt"`
+	LinkedCharUID     string `json:"linkedCharUid"`
+	ImportAvailable   bool   `json:"importAvailable"`
+	ImportError       string `json:"importError,omitempty"`
 }
 
 // QuestImportResult describes one completed import operation.
 type QuestImportResult struct {
-	CharUID       string `json:"charUid"`
-	ImportedCount int    `json:"importedCount"`
-	AlreadyDone   int    `json:"alreadyDone"`
-	IgnoredCount  int    `json:"ignoredCount"`
+	CharUID            string `json:"charUid"`
+	ImportedCount      int    `json:"importedCount"`
+	AlreadyDone        int    `json:"alreadyDone"`
+	ImportedTakenCount int    `json:"importedTakenCount"`
+	AlreadyTaken       int    `json:"alreadyTaken"`
+	IgnoredCount       int    `json:"ignoredCount"`
 }
 
 // QuestSyncResponse is shared by scan, import, and create-and-import requests.
@@ -113,7 +122,7 @@ type QuestSyncResponse struct {
 }
 
 func (c *Client) url() string {
-	return fmt.Sprintf("https://%s/api/be/pilot/script/webhook", c.Host())
+	return config.WebsiteURL(c.Host()) + "/api/be/pilot/script/webhook"
 }
 
 // post sends a webhook; 2 attempts — events are few and the network can blink
@@ -253,7 +262,7 @@ func (c *Client) SendStatus(st AppStatus) (latestVersion string, err error) {
 // FetchLatestVersion — version from the website without a key (GET /api/be/pilot/version, plain text).
 // A separate channel from the heartbeat: works without hookId and doesn't touch connection statuses
 func (c *Client) FetchLatestVersion() (string, error) {
-	url := fmt.Sprintf("https://%s/api/be/pilot/version", c.Host())
+	url := config.WebsiteURL(c.Host()) + "/api/be/pilot/version"
 	resp, err := c.http.Get(url)
 	if err != nil {
 		return "", err

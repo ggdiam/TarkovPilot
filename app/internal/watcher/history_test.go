@@ -171,6 +171,138 @@ func testPrestigeResponse(stamp, body string) string {
 	return stamp + "|Info|backend|<--- Response HTTPS, id [1]: URL: https://gw-pve.example/client/prestige/obtain, DownloadSeconds: 0.7, ParseSeconds: 0.008, SumSeconds: 0.708, responseText: " + body + "\n"
 }
 
+func TestQuestHistoryTracksPlayingWithoutQuestEvents(t *testing.T) {
+	root := t.TempDir()
+	profile := "aaaaaaaaaaaaaaaaaaaaaaaa"
+	writeHistorySession(t, filepath.Join(root, "log_2026.02.01_10-00-00_1.0.0"), "PVE", profile,
+		"2026-02-01 10:00:00.000", "", testNotification("2026-02-01 10:01:00.000", "10", "111111111111111111111111"))
+	writeHistorySession(t, filepath.Join(root, "log_2026.12.05_15-00-00_1.0.0"), "PVE", profile,
+		"2026-12-05 15:00:00.000", "", "")
+	result, err := ScanQuestHistory(root, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Profiles) != 1 {
+		t.Fatalf("profiles: %#v", result)
+	}
+	got := result.Profiles[0]
+	if got.LastPlayedAt.Format("2006-01-02 15:04:05") != "2026-12-05 15:00:00" || got.LastEventAt.Month() != time.February {
+		t.Fatalf("recent selection without quests was lost: %#v", got)
+	}
+	encoded, _ := json.Marshal(got)
+	if strings.Contains(string(encoded), "lastPlayedAt") {
+		t.Fatal("local ordering metadata was sent to website")
+	}
+}
+
+func TestScanQuestHistoryTakenWithoutCompletions(t *testing.T) {
+	root := t.TempDir()
+	writeHistorySession(t, filepath.Join(root, "log_2026.12.05_15-11-55_1.3.5.1"), "PVE", "aaaaaaaaaaaaaaaaaaaaaaaa",
+		"2026-12-05 15:12:09.150", "", testNotification("2026-12-05 15:18:32.325", "10", "657315ddab5a49b71f098853"))
+	result, err := ScanQuestHistory(root, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Profiles) != 1 || len(result.Profiles[0].QuestIds) != 0 ||
+		len(result.Profiles[0].TakenQuestIds) != 1 || result.Profiles[0].TakenQuestIds[0] != "657315ddab5a49b71f098853" {
+		t.Fatalf("taken-only profile missing: %#v", result)
+	}
+}
+
+func TestScanQuestHistoryTakenTimelineAcrossSessions(t *testing.T) {
+	root := t.TempDir()
+	profile := "aaaaaaaaaaaaaaaaaaaaaaaa"
+	// 19:00 is read before 3:00; a late failure must still remove the earlier start.
+	writeHistorySession(t, filepath.Join(root, "log_2026.02.01_3-00-00_1.0.0"), "PVE", profile,
+		"2026-02-01 03:00:00.000", "",
+		testNotification("2026-02-01 03:01:00.000", "10", "111111111111111111111111")+
+			testNotification("2026-02-01 03:02:00.000", "10", "222222222222222222222222")+
+			testNotification("2026-02-01 03:03:00.000", "10", "333333333333333333333333")+
+			testNotification("2026-02-01 03:04:00.000", "11", "333333333333333333333333"))
+	writeHistorySession(t, filepath.Join(root, "log_2026.02.01_19-00-00_1.0.0"), "PVE", profile,
+		"2026-02-01 19:00:00.000", "",
+		testNotification("2026-02-01 19:01:00.000", "11", "111111111111111111111111")+
+			testNotification("2026-02-01 19:02:00.000", "12", "222222222222222222222222")+
+			testNotification("2026-02-01 19:03:00.000", "10", "333333333333333333333333")+
+			testNotification("2026-02-01 19:03:00.000", "10", "333333333333333333333333"))
+	writeHistorySession(t, filepath.Join(root, "log_2026.02.02_0-00-00_1.0.0"), "PVE", "bbbbbbbbbbbbbbbbbbbbbbbb",
+		"2026-02-02 00:00:00.000", "", testNotification("2026-02-02 00:01:00.000", "10", "111111111111111111111111"))
+	result, err := ScanQuestHistory(root, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Profiles) != 2 {
+		t.Fatalf("profiles: %#v", result)
+	}
+	got := result.Profiles[0]
+	if len(got.QuestIds) != 1 || got.QuestIds[0] != "222222222222222222222222" ||
+		len(got.TakenQuestIds) != 1 || got.TakenQuestIds[0] != "333333333333333333333333" {
+		t.Fatalf("incorrect replay: %#v", got)
+	}
+	if len(result.Profiles[1].TakenQuestIds) != 1 {
+		t.Fatal("failure crossed profile boundary")
+	}
+}
+
+func TestScanQuestHistoryPrestigeClearsTaken(t *testing.T) {
+	root := t.TempDir()
+	writeHistorySession(t, filepath.Join(root, "log_2026.02.01_10-00-00_1.0.0"), "PVE", "aaaaaaaaaaaaaaaaaaaaaaaa",
+		"2026-02-01 10:00:00.000", testPrestigeResponse("2026-02-01 10:01:00.000", ""),
+		testNotification("2026-02-01 10:00:30.000", "10", "111111111111111111111111")+
+			testNotification("2026-02-01 10:02:00.000", "10", "222222222222222222222222"))
+	result, err := ScanQuestHistory(root, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Profiles) != 1 || len(result.Profiles[0].TakenQuestIds) != 1 || result.Profiles[0].TakenQuestIds[0] != "222222222222222222222222" {
+		t.Fatalf("taken quest survived prestige: %#v", result)
+	}
+}
+
+func TestScanQuestHistoryCreationReusesProfileID(t *testing.T) {
+	for _, test := range []struct {
+		name, response string
+		reset          bool
+	}{
+		{"no responseText", "<--- Response HTTPS, id [1]: URL: https://gw-pve.example/client/game/profile/create, DownloadSeconds: 1.644, ParseSeconds: 0.008, SumSeconds: 1.652, ", true},
+		{"JSON success", "<--- Response HTTPS, id [1]: URL: https://gw-pve.example/client/game/profile/create, responseText: {\"err\":0}", true},
+		{"business error", "<--- Response HTTPS, id [1]: URL: https://gw-pve.example/client/game/profile/create, responseText: {\"err\":228}", false},
+		{"exception", "<--- Response HTTPS, id [1]: Exception occured: 225, URL: https://gw-pve.example/client/game/profile/create, responseText: ", false},
+		{"request only", "---> Request HTTPS, id [1]: URL: https://gw-pve.example/client/game/profile/create.", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			profile := "aaaaaaaaaaaaaaaaaaaaaaaa"
+			writeHistorySession(t, filepath.Join(root, "log_2026.07.09_10-00-00_1.0.0"), "PVE", profile,
+				"2026-07-09 10:00:00.000", "", testNotification("2026-07-09 10:01:00.000", "12", "111111111111111111111111")+
+					testNotification("2026-07-09 10:02:00.000", "10", "222222222222222222222222"))
+			folder := filepath.Join(root, "log_2026.12.05_15-11-55_1.3.5.1")
+			writeHistorySession(t, folder, "PVE", profile, "2026-12-05 15:14:07.150", "",
+				testNotification("2026-12-05 15:18:32.325", "10", "657315ddab5a49b71f098853"))
+			writeTestLog(t, filepath.Join(folder, "test backend_000.log"), "2026-12-05 15:14:05.761|Info|backend|"+test.response+"\n")
+			// An older selected profile in this session must not receive the creation reset.
+			writeTestLog(t, filepath.Join(folder, "test application_000.log"),
+				"2026-12-05 15:12:00.000|Info|application|CompleteSelectedProfile ProfileId:bbbbbbbbbbbbbbbbbbbbbbbb\n"+
+					"2026-12-05 15:14:07.150|Info|application|CompleteSelectedProfile ProfileId:"+profile+"\n")
+			result, err := ScanQuestHistory(root, time.Date(2026, 1, 1, 0, 0, 0, 0, time.Local))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Profiles) != 1 {
+				t.Fatalf("profiles: %#v", result)
+			}
+			got := result.Profiles[0]
+			wantDone, wantTaken := 1, 2
+			if test.reset {
+				wantDone, wantTaken = 0, 1
+			}
+			if len(got.QuestIds) != wantDone || len(got.TakenQuestIds) != wantTaken {
+				t.Fatalf("old life mixed into recreated profile: %#v", got)
+			}
+		})
+	}
+}
+
 func writeHistorySession(t *testing.T, folder, mode, profile, stamp, backend, notifications string) {
 	t.Helper()
 	mustMkdir(t, folder)
@@ -218,22 +350,33 @@ func TestScanQuestHistoryFromEnvironment(t *testing.T) {
 	if len(result.Profiles) == 0 {
 		t.Fatal("no anonymized profiles found in configured logs")
 	}
-	quests := 0
+	quests, taken := 0, 0
+	expectedTaken := os.Getenv("EFT_EXPECT_TAKEN_QUEST")
+	foundExpectedTaken := expectedTaken == ""
 	modes := map[string]int{}
 	profileModes := map[string]string{}
 	crossModeProfiles := 0
 	for _, profile := range result.Profiles {
 		quests += len(profile.QuestIds)
+		taken += len(profile.TakenQuestIds)
+		for _, id := range profile.TakenQuestIds {
+			if id == expectedTaken {
+				foundExpectedTaken = true
+			}
+		}
 		modes[profile.GameMode]++
 		if previous := profileModes[profile.ProfileKey]; previous != "" && previous != profile.GameMode {
 			crossModeProfiles++
 		}
 		profileModes[profile.ProfileKey] = profile.GameMode
-		t.Logf("mode=%s quests=%d first=%s last=%s", profile.GameMode, len(profile.QuestIds),
+		t.Logf("mode=%s completed=%d taken=%d first=%s last=%s", profile.GameMode, len(profile.QuestIds), len(profile.TakenQuestIds),
 			profile.FirstEventAt.Format("2006-01-02"), profile.LastEventAt.Format("2006-01-02"))
 	}
-	t.Logf("profiles=%d quests=%d skipped=%d crossModeProfiles=%d modes=%v",
-		len(result.Profiles), quests, result.SkippedEvents, crossModeProfiles, modes)
+	if !foundExpectedTaken {
+		t.Fatal("expected taken quest was not found in the scan")
+	}
+	t.Logf("profiles=%d completed=%d taken=%d skipped=%d crossModeProfiles=%d modes=%v",
+		len(result.Profiles), quests, taken, result.SkippedEvents, crossModeProfiles, modes)
 }
 
 func testNotification(stamp, status, questId string) string {

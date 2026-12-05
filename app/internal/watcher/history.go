@@ -14,23 +14,30 @@ import (
 	"time"
 )
 
-const questCompleteStatus = "12"
-
-var (
-	logFolderYearRe    = regexp.MustCompile(`^log_(\d{4})\.`)
-	profileIdRe        = regexp.MustCompile(`(?i)(?:CompleteSelectedProfile\s+ProfileId:|profileStatus.*?Profileid:\s*)\s*([0-9a-f]{24})`)
-	gatewayModeRe      = regexp.MustCompile(`(?i)https://gw-(pvp-season|pve|pvp)\.`)
-	questIdRe          = regexp.MustCompile(`^[0-9a-f]{24}$`)
-	prestigeResponseRe = regexp.MustCompile(`(?i)<--- Response HTTPS,.*?URL:\s*https://gw-(pvp-season|pve|pvp)\.[^/\s]+/client/prestige/obtain,.*?responseText:\s*(.*)$`)
+const (
+	questStartedStatus  = "10"
+	questFailedStatus   = "11"
+	questCompleteStatus = "12"
 )
 
-// QuestScanProfile is an anonymized EFT profile with completed quests found in logs.
+var (
+	logFolderYearRe        = regexp.MustCompile(`^log_(\d{4})\.`)
+	profileIdRe            = regexp.MustCompile(`(?i)(?:CompleteSelectedProfile\s+ProfileId:|profileStatus.*?Profileid:\s*)\s*([0-9a-f]{24})`)
+	gatewayModeRe          = regexp.MustCompile(`(?i)https://gw-(pvp-season|pve|pvp)\.`)
+	questIdRe              = regexp.MustCompile(`^[0-9a-f]{24}$`)
+	profileResetResponseRe = regexp.MustCompile(`(?i)<--- Response HTTPS,.*?URL:\s*https://gw-(pvp-season|pve|pvp)\.[^/\s]+/client/(prestige/obtain|game/profile/create),(.*)$`)
+)
+
+// QuestScanProfile is an anonymized EFT profile with completed and taken quests found in logs.
 type QuestScanProfile struct {
-	ProfileKey   string    `json:"profileKey"`
-	GameMode     string    `json:"gameMode"`
-	QuestIds     []string  `json:"questIds"`
-	FirstEventAt time.Time `json:"firstEventAt"`
-	LastEventAt  time.Time `json:"lastEventAt"`
+	ProfileKey    string    `json:"profileKey"`
+	GameMode      string    `json:"gameMode"`
+	QuestIds      []string  `json:"questIds"`
+	TakenQuestIds []string  `json:"takenQuestIds"`
+	FirstEventAt  time.Time `json:"firstEventAt"`
+	LastEventAt   time.Time `json:"lastEventAt"`
+	// Local display order only; this timestamp is not sent to the website.
+	LastPlayedAt time.Time `json:"-"`
 }
 
 // QuestHistoryScan contains only anonymized data safe to send to the website.
@@ -45,23 +52,32 @@ const (
 	historyMode historyEventKind = iota
 	historyProfile
 	historyReset
+	historyCreate
 	historyQuest
 )
 
 type historyEvent struct {
-	at    time.Time
-	kind  historyEventKind
-	value string
+	at     time.Time
+	kind   historyEventKind
+	value  string
+	status string
 }
 
-type questCompletion struct {
+type questHistoryEvent struct {
 	at         time.Time
 	profileKey string
 	gameMode   string
 	questId    string
+	status     string
 }
 
 type questHistoryReset struct {
+	at         time.Time
+	profileKey string
+	gameMode   string
+}
+
+type questHistoryActivity struct {
 	at         time.Time
 	profileKey string
 	gameMode   string
@@ -76,8 +92,9 @@ func ScanQuestHistory(logsFolder string, since time.Time) (QuestHistoryScan, err
 		return QuestHistoryScan{}, err
 	}
 
-	var completions []questCompletion
+	var completions []questHistoryEvent
 	var resets []questHistoryReset
+	var activities []questHistoryActivity
 	knownModes := profileModes{}
 	for _, entry := range entries {
 		if !entry.IsDir() || !sessionCanContainDate(entry.Name(), since) {
@@ -87,12 +104,31 @@ func ScanQuestHistory(logsFolder string, since time.Time) (QuestHistoryScan, err
 		if err != nil {
 			continue
 		}
-		sessionCompletions, sessionResets := correlateSessionEvents(events, knownModes)
+		sessionCompletions, sessionResets, sessionActivities := correlateSessionEvents(events, knownModes)
 		completions = append(completions, sessionCompletions...)
 		resets = append(resets, sessionResets...)
+		activities = append(activities, sessionActivities...)
 	}
 
-	return buildQuestHistoryScan(completions, knownModes, resets), nil
+	result := buildQuestHistoryScan(completions, knownModes, resets)
+	lastPlayed := map[string]time.Time{}
+	for _, activity := range activities {
+		mode := activity.gameMode
+		if mode == "" && len(knownModes[activity.profileKey]) == 1 {
+			for inferred := range knownModes[activity.profileKey] {
+				mode = inferred
+			}
+		}
+		key := mode + ":" + activity.profileKey
+		if activity.at.After(lastPlayed[key]) {
+			lastPlayed[key] = activity.at
+		}
+	}
+	for i := range result.Profiles {
+		profile := &result.Profiles[i]
+		profile.LastPlayedAt = lastPlayed[profile.GameMode+":"+profile.ProfileKey]
+	}
+	return result, nil
 }
 
 func sessionCanContainDate(name string, since time.Time) bool {
@@ -147,10 +183,11 @@ func scanStateLog(path string, since time.Time) ([]historyEvent, error) {
 	var events []historyEvent
 	var resetAt time.Time
 	var resetMode string
+	var resetKind historyEventKind
 	var responseLines []string
 	flushReset := func() {
-		if !resetAt.IsZero() && prestigeResponseSucceeded(strings.Join(responseLines, "\n")) {
-			events = append(events, historyEvent{at: resetAt, kind: historyReset, value: resetMode})
+		if !resetAt.IsZero() && profileResetResponseSucceeded(strings.Join(responseLines, "\n")) {
+			events = append(events, historyEvent{at: resetAt, kind: resetKind, value: resetMode})
 		}
 		resetAt = time.Time{}
 		responseLines = nil
@@ -169,9 +206,17 @@ func scanStateLog(path string, since time.Time) ([]historyEvent, error) {
 		if at.Before(since) {
 			continue
 		}
-		if match := prestigeResponseRe.FindStringSubmatch(line); match != nil {
+		if match := profileResetResponseRe.FindStringSubmatch(line); match != nil && !strings.Contains(strings.ToLower(line), "exception") {
 			resetAt, resetMode = at, normalizeGameMode(match[1])
-			responseLines = append(responseLines, match[2])
+			resetKind = historyReset
+			if strings.EqualFold(match[2], "game/profile/create") {
+				resetKind = historyCreate
+			}
+			body := ""
+			if index := strings.Index(strings.ToLower(match[3]), "responsetext:"); index >= 0 {
+				body = match[3][index+len("responsetext:"):]
+			}
+			responseLines = append(responseLines, body)
 		}
 		if match := gatewayModeRe.FindStringSubmatch(line); match != nil {
 			events = append(events, historyEvent{at: at, kind: historyMode, value: normalizeGameMode(match[1])})
@@ -184,7 +229,7 @@ func scanStateLog(path string, since time.Time) ([]historyEvent, error) {
 	return events, scanner.Err()
 }
 
-func prestigeResponseSucceeded(body string) bool {
+func profileResetResponseSucceeded(body string) bool {
 	body = strings.TrimSpace(body)
 	// EFT normally omits response bodies; the completed response is the boundary.
 	if body == "" {
@@ -224,11 +269,11 @@ func scanQuestLog(path string, since time.Time) ([]historyEvent, error) {
 			return
 		}
 		var rec pushNotification
-		if json.Unmarshal([]byte(strings.Join(jsonLines, "\n")), &rec) == nil &&
-			statusToString(rec.Message.Type) == questCompleteStatus {
+		if json.Unmarshal([]byte(strings.Join(jsonLines, "\n")), &rec) == nil {
+			status := statusToString(rec.Message.Type)
 			questId := strings.ToLower(strings.SplitN(rec.Message.TemplateId, " ", 2)[0])
-			if questIdRe.MatchString(questId) {
-				events = append(events, historyEvent{at: notificationAt, kind: historyQuest, value: questId})
+			if questIdRe.MatchString(questId) && (status == questStartedStatus || status == questFailedStatus || status == questCompleteStatus) {
+				events = append(events, historyEvent{at: notificationAt, kind: historyQuest, value: questId, status: status})
 			}
 		}
 		notificationAt = time.Time{}
@@ -271,7 +316,7 @@ func parseLogTime(line string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func correlateSessionEvents(events []historyEvent, knownModes profileModes) ([]questCompletion, []questHistoryReset) {
+func correlateSessionEvents(events []historyEvent, knownModes profileModes) ([]questHistoryEvent, []questHistoryReset, []questHistoryActivity) {
 	profilesInSession := map[string]struct{}{}
 	for _, event := range events {
 		if event.kind == historyProfile {
@@ -287,9 +332,10 @@ func correlateSessionEvents(events []historyEvent, knownModes profileModes) ([]q
 	}
 
 	var currentProfile, currentMode string
-	var completions []questCompletion
+	var completions []questHistoryEvent
 	var resets []questHistoryReset
-	for _, event := range events {
+	var activities []questHistoryActivity
+	for index, event := range events {
 		switch event.kind {
 		case historyMode:
 			currentMode = event.value
@@ -297,6 +343,7 @@ func correlateSessionEvents(events []historyEvent, knownModes profileModes) ([]q
 		case historyProfile:
 			currentProfile = event.value
 			rememberProfileMode(knownModes, currentProfile, currentMode)
+			activities = append(activities, questHistoryActivity{at: event.at, profileKey: currentProfile, gameMode: currentMode})
 		case historyReset:
 			profileKey := currentProfile
 			if profileKey == "" {
@@ -305,18 +352,31 @@ func correlateSessionEvents(events []historyEvent, knownModes profileModes) ([]q
 			if profileKey != "" {
 				resets = append(resets, questHistoryReset{at: event.at, profileKey: profileKey, gameMode: event.value})
 			}
+		case historyCreate:
+			// Creation can reuse an old profile ID. It belongs to the next selected
+			// profile, never to the profile active before the create response.
+			for _, next := range events[index+1:] {
+				if next.kind == historyMode && next.value != event.value || next.kind == historyCreate {
+					break
+				}
+				if next.kind == historyProfile {
+					resets = append(resets, questHistoryReset{at: event.at, profileKey: next.value, gameMode: event.value})
+					break
+				}
+			}
 		case historyQuest:
 			profileKey := currentProfile
 			if profileKey == "" {
 				profileKey = onlyProfile
 			}
 			rememberProfileMode(knownModes, profileKey, currentMode)
-			completions = append(completions, questCompletion{
+			completions = append(completions, questHistoryEvent{
 				at: event.at, profileKey: profileKey, gameMode: currentMode, questId: event.value,
+				status: event.status,
 			})
 		}
 	}
-	return completions, resets
+	return completions, resets, activities
 }
 
 func rememberProfileMode(modes profileModes, profileKey, gameMode string) {
@@ -329,10 +389,11 @@ func rememberProfileMode(modes profileModes, profileKey, gameMode string) {
 	modes[profileKey][gameMode] = struct{}{}
 }
 
-func buildQuestHistoryScan(completions []questCompletion, knownModes profileModes, resets []questHistoryReset) QuestHistoryScan {
+func buildQuestHistoryScan(completions []questHistoryEvent, knownModes profileModes, resets []questHistoryReset) QuestHistoryScan {
 	type profileAccumulator struct {
 		QuestScanProfile
 		quests map[string]struct{}
+		taken  map[string]struct{}
 	}
 	profiles := map[string]*profileAccumulator{}
 	result := QuestHistoryScan{}
@@ -345,6 +406,14 @@ func buildQuestHistoryScan(completions []questCompletion, knownModes profileMode
 		}
 	}
 
+	// Session folder names are not chronological (for example 19:00 precedes 3:00).
+	// Replay status events in time order; for equal timestamps terminal events win.
+	sort.SliceStable(completions, func(i, j int) bool {
+		if completions[i].at.Equal(completions[j].at) {
+			return completions[i].status < completions[j].status
+		}
+		return completions[i].at.Before(completions[j].at)
+	})
 	for _, completion := range completions {
 		if completion.profileKey == "" {
 			result.SkippedEvents++
@@ -375,10 +444,19 @@ func buildQuestHistoryScan(completions []questCompletion, knownModes profileMode
 					LastEventAt:  completion.at,
 				},
 				quests: map[string]struct{}{},
+				taken:  map[string]struct{}{},
 			}
 			profiles[key] = acc
 		}
-		acc.quests[completion.questId] = struct{}{}
+		switch completion.status {
+		case questCompleteStatus:
+			acc.quests[completion.questId] = struct{}{}
+			delete(acc.taken, completion.questId)
+		case questFailedStatus:
+			delete(acc.taken, completion.questId)
+		case questStartedStatus:
+			acc.taken[completion.questId] = struct{}{}
+		}
 		if completion.at.Before(acc.FirstEventAt) {
 			acc.FirstEventAt = completion.at
 		}
@@ -388,10 +466,21 @@ func buildQuestHistoryScan(completions []questCompletion, knownModes profileMode
 	}
 
 	for _, acc := range profiles {
+		acc.QuestIds = []string{}
+		acc.TakenQuestIds = []string{}
 		for questId := range acc.quests {
 			acc.QuestIds = append(acc.QuestIds, questId)
 		}
+		for questId := range acc.taken {
+			if _, done := acc.quests[questId]; !done {
+				acc.TakenQuestIds = append(acc.TakenQuestIds, questId)
+			}
+		}
+		if len(acc.QuestIds) == 0 && len(acc.TakenQuestIds) == 0 {
+			continue
+		}
 		sort.Strings(acc.QuestIds)
+		sort.Strings(acc.TakenQuestIds)
 		result.Profiles = append(result.Profiles, acc.QuestScanProfile)
 	}
 	sort.Slice(result.Profiles, func(i, j int) bool {

@@ -4,6 +4,8 @@ export namespace api {
 	    charUid: string;
 	    importedCount: number;
 	    alreadyDone: number;
+	    importedTakenCount: number;
+	    alreadyTaken: number;
 	    ignoredCount: number;
 	
 	    static createFrom(source: any = {}) {
@@ -15,6 +17,8 @@ export namespace api {
 	        this.charUid = source["charUid"];
 	        this.importedCount = source["importedCount"];
 	        this.alreadyDone = source["alreadyDone"];
+	        this.importedTakenCount = source["importedTakenCount"];
+	        this.alreadyTaken = source["alreadyTaken"];
 	        this.ignoredCount = source["ignoredCount"];
 	    }
 	}
@@ -44,9 +48,14 @@ export namespace api {
 	    foundCount: number;
 	    matchedCount: number;
 	    ignoredCount: number;
+	    takenCount: number;
+	    takenMatchedCount: number;
+	    takenIgnoredCount: number;
 	    firstEventAt: string;
 	    lastEventAt: string;
 	    linkedCharUid: string;
+	    importAvailable: boolean;
+	    importError?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new QuestSyncProfile(source);
@@ -59,9 +68,14 @@ export namespace api {
 	        this.foundCount = source["foundCount"];
 	        this.matchedCount = source["matchedCount"];
 	        this.ignoredCount = source["ignoredCount"];
+	        this.takenCount = source["takenCount"];
+	        this.takenMatchedCount = source["takenMatchedCount"];
+	        this.takenIgnoredCount = source["takenIgnoredCount"];
 	        this.firstEventAt = source["firstEventAt"];
 	        this.lastEventAt = source["lastEventAt"];
 	        this.linkedCharUid = source["linkedCharUid"];
+	        this.importAvailable = source["importAvailable"];
+	        this.importError = source["importError"];
 	    }
 	}
 	export class QuestSyncResponse {
@@ -117,6 +131,7 @@ export namespace main {
 	    version: string;
 	    latestVersion: string;
 	    updateReady: boolean;
+	    development: boolean;
 	    hookId: string;
 	    host: string;
 	    lang: string;
@@ -142,6 +157,7 @@ export namespace main {
 	        this.version = source["version"];
 	        this.latestVersion = source["latestVersion"];
 	        this.updateReady = source["updateReady"];
+	        this.development = source["development"];
 	        this.hookId = source["hookId"];
 	        this.host = source["host"];
 	        this.lang = source["lang"];

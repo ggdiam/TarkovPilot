@@ -60,18 +60,18 @@ const i18n = {
         stGameBad: 'no Logs inside — is this really the EFT folder?',
         stLogsOff: 'not reading — check game folder',
         questSyncTitle: 'Quest progress',
-        questSyncHint: 'Import completed quests from EFT logs',
+        questSyncHint: 'Import completed and taken quests from EFT logs',
         questSync: 'Sync quests',
-        questSyncHeading: 'Sync completed quests',
+        questSyncHeading: 'Sync quests',
         questSyncSince: 'EFT logs from 2026 onward',
-        questSyncPrivacy: 'Pilot reads logs on this PC. Only completed quest IDs and an anonymous character key are sent.',
+        questSyncPrivacy: 'Pilot reads logs on this PC. Only completed and taken quest IDs and an anonymous character key are sent.',
         openPilotPage: 'Open Pilot page',
         scanAgain: 'Scan again',
         questScanning: 'Scanning EFT logs…',
-        questProfilesFound: 'Found {profiles} characters and {quests} completed quests.',
-        questNoProfiles: 'No characters with completed quests were found in logs from 2026 onward.',
+        questProfilesFound: 'Found {profiles} characters: {quests} completed, {taken} taken quests.',
+        questNoProfiles: 'No characters with completed or taken quests were found in logs from 2026 onward.',
         questProfileTitle: '{mode} PMC #{index}',
-        questCompleted: '{count} completed quests',
+        questCompleted: '{count} completed · {taken} taken',
         questPeriod: 'Log events: {first} — {last}',
         questMatched: 'Recognized by website: {matched}; skipped: {ignored}',
         questImportExisting: 'Import into an existing PMC',
@@ -82,9 +82,10 @@ const i18n = {
         questCreateNew: 'Or create a new PMC',
         questCreateImport: 'Create and import',
         questWorking: 'Saving quest progress…',
-        questSuccess: 'Done: {imported} new, {already} already completed, {ignored} skipped.',
+        questSuccess: 'Imported: {imported} completed, {taken} taken; already saved: {already}; skipped: {ignored}.',
         questErrorConnection: 'Connect Pilot to your website account first.',
-        questErrorPro: 'Quest progress is available with a PRO subscription.',
+        questErrorPro: 'Quest import requires a PRO subscription.',
+        questErrorServerUpdate: 'Import is unavailable until the website supports this quest scan.',
         questErrorLogs: 'EFT logs were not found. Check the game folder in Pilot.',
         questErrorNetwork: 'Could not reach the website. Check your connection and try again.',
         questErrorProfile: 'This local character is no longer available. Scan logs again.',
@@ -136,18 +137,18 @@ const i18n = {
         stGameBad: 'внутри нет Logs — это точно папка игры?',
         stLogsOff: 'не читаются — проверьте папку игры',
         questSyncTitle: 'Прогресс квестов',
-        questSyncHint: 'Импорт завершённых квестов из логов EFT',
+        questSyncHint: 'Импорт завершённых и взятых квестов из логов EFT',
         questSync: 'Синхронизировать',
         questSyncHeading: 'Синхронизация квестов',
         questSyncSince: 'Логи EFT начиная с 2026 года',
-        questSyncPrivacy: 'Pilot читает логи на этом ПК. На сайт отправляются только ID завершённых квестов и анонимный ключ персонажа.',
+        questSyncPrivacy: 'Pilot читает логи на этом ПК. На сайт отправляются только ID завершённых и взятых квестов и анонимный ключ персонажа.',
         openPilotPage: 'Открыть страницу Pilot',
         scanAgain: 'Сканировать заново',
         questScanning: 'Сканирую логи EFT…',
-        questProfilesFound: 'Найдено персонажей: {profiles}, завершённых квестов: {quests}.',
-        questNoProfiles: 'В логах с 2026 года не найдено персонажей с завершёнными квестами.',
+        questProfilesFound: 'Найдено персонажей: {profiles}, завершённых квестов: {quests}, взятых: {taken}.',
+        questNoProfiles: 'В логах с 2026 года не найдено персонажей с завершёнными или взятыми квестами.',
         questProfileTitle: '{mode} PMC №{index}',
-        questCompleted: 'Завершено квестов: {count}',
+        questCompleted: 'Завершено: {count} · Взято: {taken}',
         questPeriod: 'События в логах: {first} — {last}',
         questMatched: 'Распознано сайтом: {matched}; пропущено: {ignored}',
         questImportExisting: 'Загрузить в существующего PMC',
@@ -158,9 +159,10 @@ const i18n = {
         questCreateNew: 'Или создать нового PMC',
         questCreateImport: 'Создать и загрузить',
         questWorking: 'Сохраняю прогресс квестов…',
-        questSuccess: 'Готово: новых — {imported}, уже завершено — {already}, пропущено — {ignored}.',
+        questSuccess: 'Загружено: завершённых — {imported}, взятых — {taken}; уже сохранено — {already}; пропущено — {ignored}.',
         questErrorConnection: 'Сначала подключите Pilot к аккаунту на сайте.',
-        questErrorPro: 'Прогресс квестов доступен по подписке PRO.',
+        questErrorPro: 'Для импорта квестов нужна подписка PRO.',
+        questErrorServerUpdate: 'Импорт недоступен, пока сайт не поддерживает этот результат сканирования.',
         questErrorLogs: 'Логи EFT не найдены. Проверьте папку игры в Pilot.',
         questErrorNetwork: 'Не удалось связаться с сайтом. Проверьте соединение и повторите.',
         questErrorProfile: 'Этот локальный персонаж больше не найден. Просканируйте логи заново.',
@@ -229,7 +231,7 @@ const render = (st) => {
         applyLang();
     }
 
-    $('version').textContent = 'v' + st.version;
+    $('version').textContent = 'v' + st.version + (st.development ? ' DEV' : '');
 
     // update
     $('update-banner').classList.toggle('hidden', !st.updateReady);
@@ -307,7 +309,7 @@ const setQuestStatus = (text, kind = '') => {
 const setQuestBusy = (busy) => {
     questSyncBusy = busy;
     document.querySelectorAll('#quest-sync-modal .quest-action').forEach((button) => {
-        button.disabled = busy;
+        button.disabled = busy || button.dataset.importDisabled === 'true';
     });
 };
 
@@ -323,6 +325,7 @@ const questErrorKey = (code) => ({
     invalid_target: 'questErrorTarget',
     invalid_fraction: 'questErrorTarget',
     server_error: 'questErrorServer',
+    server_update_required: 'questErrorServerUpdate',
 }[code] || 'questErrorServer');
 
 const showQuestError = (code) => {
@@ -334,12 +337,13 @@ const showQuestError = (code) => {
 
 const questSuccessText = (result) => tf('questSuccess', {
     imported: result ? result.importedCount : 0,
-    already: result ? result.alreadyDone : 0,
+    taken: result ? (result.importedTakenCount || 0) : 0,
+    already: result ? result.alreadyDone + (result.alreadyTaken || 0) : 0,
     ignored: result ? result.ignoredCount : 0,
 });
 
 const runQuestImport = async (profileKey, charUid) => {
-    if (questSyncBusy) return;
+    if (questSyncBusy || !questSyncState?.profiles?.some(profile => profile.profileKey === profileKey && profile.importAvailable)) return;
     setQuestBusy(true);
     setQuestStatus(t('questWorking'));
     try {
@@ -359,7 +363,7 @@ const runQuestImport = async (profileKey, charUid) => {
 };
 
 const runQuestCreate = async (profileKey, fraction) => {
-    if (questSyncBusy) return;
+    if (questSyncBusy || !questSyncState?.profiles?.some(profile => profile.profileKey === profileKey && profile.importAvailable)) return;
     setQuestBusy(true);
     setQuestStatus(t('questWorking'));
     try {
@@ -398,17 +402,21 @@ const renderQuestProfiles = () => {
             mode: questModeName(profile.gameMode),
             index: modeIndexes[profile.gameMode],
         }));
-        const count = makeEl('div', 'quest-count', tf('questCompleted', { count: profile.foundCount }));
+        const count = makeEl('div', 'quest-count', tf('questCompleted', { count: profile.foundCount, taken: profile.takenCount || 0 }));
         head.append(title, count);
         card.append(head);
         card.append(makeEl('div', 'quest-meta', tf('questPeriod', {
             first: questDate(profile.firstEventAt),
             last: questDate(profile.lastEventAt),
         })));
-        card.append(makeEl('div', 'quest-meta', tf('questMatched', {
-            matched: profile.matchedCount,
-            ignored: profile.ignoredCount,
-        })));
+        if (profile.importAvailable) {
+            card.append(makeEl('div', 'quest-meta', tf('questMatched', {
+                matched: profile.matchedCount + (profile.takenMatchedCount || 0),
+                ignored: profile.ignoredCount + (profile.takenIgnoredCount || 0),
+            })));
+        } else {
+            card.append(makeEl('div', 'quest-meta', t(questErrorKey(profile.importError))));
+        }
 
         const existing = makeEl('div', 'quest-target');
         existing.append(makeEl('div', 'quest-target-label', t('questImportExisting')));
@@ -428,7 +436,8 @@ const renderQuestProfiles = () => {
             select.append(option);
         });
         const importButton = makeEl('button', 'quest-action', t('questImport'));
-        importButton.disabled = characters.length === 0 || questSyncBusy;
+        importButton.dataset.importDisabled = String(!profile.importAvailable || characters.length === 0);
+        importButton.disabled = importButton.dataset.importDisabled === 'true' || questSyncBusy;
         importButton.addEventListener('click', () => runQuestImport(profile.profileKey, select.value));
         if (characters.length) {
             existingRow.append(select, importButton);
@@ -448,7 +457,8 @@ const renderQuestProfiles = () => {
             fraction.append(option);
         }
         const createButton = makeEl('button', 'quest-action', t('questCreateImport'));
-        createButton.disabled = questSyncBusy;
+        createButton.dataset.importDisabled = String(!profile.importAvailable);
+        createButton.disabled = !profile.importAvailable || questSyncBusy;
         createButton.addEventListener('click', () => runQuestCreate(profile.profileKey, fraction.value));
         createRow.append(fraction, createButton);
         create.append(createRow);
@@ -466,15 +476,6 @@ const startQuestScan = async () => {
     $('quest-sync-results').classList.add('hidden');
     questSyncState = null;
 
-    if (!lastState || lastState.connState !== 'ok') {
-        showQuestError('connection_required');
-        return;
-    }
-    if (!lastState.pro) {
-        showQuestError('pro_required');
-        return;
-    }
-
     setQuestBusy(true);
     setQuestStatus(t('questScanning'), 'loading');
     try {
@@ -488,7 +489,8 @@ const startQuestScan = async () => {
         const profiles = response.profiles || [];
         if (profiles.length) {
             const quests = profiles.reduce((sum, profile) => sum + (profile.foundCount || 0), 0);
-            setQuestStatus(tf('questProfilesFound', { profiles: profiles.length, quests }), 'success');
+            const taken = profiles.reduce((sum, profile) => sum + (profile.takenCount || 0), 0);
+            setQuestStatus(tf('questProfilesFound', { profiles: profiles.length, quests, taken }), 'success');
         }
         $('btn-quest-scan-again').classList.remove('hidden');
     } catch (_) {
@@ -593,7 +595,9 @@ const bind = () => {
         lang = l;
         if (lastState) {
             lastState.lang = l;
-            lastState.host = l === 'ru' ? 'tarkov-market.ru' : 'tarkov-market.com';
+            if (!lastState.development) {
+                lastState.host = l === 'ru' ? 'tarkov-market.ru' : 'tarkov-market.com';
+            }
             render(lastState);
         }
         applyLang();
